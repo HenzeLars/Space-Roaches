@@ -1,0 +1,30 @@
+# --- Private planning docs (never pushed) ---
+Space_Roaches_Project.md
+Progress.md
+
+# --- Dependencies ---
+node_modules/
+
+# --- Build output ---
+dist/
+dist-ssr/
+
+# --- Logs ---
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# --- Editor / OS ---
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+*.local
+
+# --- Env ---
+.env
+.env.*
+!.env.example

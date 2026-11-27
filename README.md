@@ -1,2 +1,30 @@
 # Space-Roaches
+
 Free browser-based space trading and combat simulator. Manual flight, rotating stations with skill-based docking, trading, and open sandbox gameplay. Hobby project – original design, no affiliation with any existing games.
+
+## Tech
+
+Three.js + TypeScript + Vite. Runs entirely in the browser, no installation needed to play.
+
+## Development
+
+```bash
+npm install      # install dependencies once
+npm run dev      # start the dev server (open the printed localhost URL)
+npm run build    # type-check + production build into dist/
+npm run preview  # preview the production build locally
+```
+
+## Controls (early build)
+
+- **W / S** – thrust forward / reverse
+- **A / D** – roll left / right
+- **↑ / ↓** – pitch nose up / down
+
+## License
+
+MIT – see [LICENSE](LICENSE).
+
+## Disclaimer
+
+> Space Roaches is an independent hobby project. It is not affiliated with, endorsed by, or connected to Frontier Developments, David Braben, Ian Bell or any other rights holders of the Elite franchise. All assets, code, names and designs are original. This is a free, non-commercial educational and fun project.
