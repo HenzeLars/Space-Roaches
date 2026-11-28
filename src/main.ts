@@ -5,7 +5,7 @@ import { createStarfield } from './starfield';
 import { createStarSystem } from './world';
 import { createStation } from './station';
 import { generateGalaxy, GALAXY_RADIUS } from './galaxy';
-import { generateMarket, type MarketListing } from './trade';
+import { generateMarket, type MarketListing, type CommodityId } from './trade';
 
 // --- Renderer ---
 const app = document.querySelector<HTMLDivElement>('#app')!;
@@ -171,6 +171,120 @@ const ckJump = document.querySelector<HTMLDivElement>('#ck-jump-fill')!;
 const mapJump = document.querySelector<HTMLDivElement>('#map-jump-fill')!;
 const fuelFill = document.querySelector<HTMLDivElement>('#fuel-fill')!;
 const ckFuel = document.querySelector<HTMLDivElement>('#ck-fuel-fill')!;
+const shieldFill = document.querySelector<HTMLDivElement>('#shield-fill')!;
+const ckShield = document.querySelector<HTMLDivElement>('#ck-shield-fill')!;
+const rankEl = document.querySelector<HTMLSpanElement>('#rank')!;
+const deathTimer = document.querySelector<HTMLSpanElement>('#death-timer')!;
+const markersCanvas = document.querySelector<HTMLCanvasElement>('#markers')!;
+const markersCtx = markersCanvas.getContext('2d')!;
+const toastEl = document.querySelector<HTMLDivElement>('#toast')!;
+let toastT = 0;
+
+function showToast(msg: string): void {
+  toastEl.textContent = msg;
+  toastEl.classList.add('show');
+  toastT = 2.2;
+}
+
+function repairHull(): void {
+  const missing = HULL_MAX - hull;
+  if (missing <= 0) {
+    showToast('Hull already at maximum');
+    return;
+  }
+  const cost = missing * 2;
+  if (credits < cost) {
+    showToast(`Need ${cost} cr to repair hull`);
+    return;
+  }
+  credits -= cost;
+  hull = HULL_MAX;
+  showToast(`Hull repaired for ${cost} cr`);
+  updateMenuLabels();
+  save();
+}
+
+function updateMenuLabels(): void {
+  const el = document.getElementById('menu-repair');
+  if (!el) return;
+  const missing = HULL_MAX - hull;
+  el.textContent =
+    missing <= 0 ? 'Repair Hull — hull full' : `Repair Hull — ${missing * 2} cr (you: ${credits} cr)`;
+}
+
+function resizeMarkers(): void {
+  const dpr = Math.min(window.devicePixelRatio, 2);
+  markersCanvas.width = Math.floor(window.innerWidth * dpr);
+  markersCanvas.height = Math.floor(window.innerHeight * dpr);
+  markersCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+
+function drawMarkers(): void {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  markersCtx.clearRect(0, 0, w, h);
+  const camDir = camera.getWorldDirection(new THREE.Vector3());
+  const cx = w / 2;
+  const cy = h / 2;
+
+  const draw = (pos: THREE.Vector3, color: string, size: number) => {
+    const to = pos.clone().sub(camera.position);
+    const behind = to.dot(camDir) <= 0;
+    const v = pos.clone().project(camera);
+    let x = v.x;
+    let y = v.y;
+    if (behind) {
+      x = -x;
+      y = -y;
+    }
+    let sx = (x * 0.5 + 0.5) * w;
+    let sy = (1 - (y * 0.5 + 0.5)) * h;
+    let dx = sx - cx;
+    let dy = sy - cy;
+    const len = Math.hypot(dx, dy);
+    const margin = 28;
+    const off = behind || len > Math.min(w, h) / 2 - margin;
+
+    if (off) {
+      const ang = Math.atan2(dy, dx);
+      const rx = cx - margin;
+      const ry = cy - margin;
+      const t = Math.min(rx / (Math.abs(Math.cos(ang)) || 1e-6), ry / (Math.abs(Math.sin(ang)) || 1e-6));
+      sx = cx + Math.cos(ang) * t;
+      sy = cy + Math.sin(ang) * t;
+      markersCtx.save();
+      markersCtx.translate(sx, sy);
+      markersCtx.rotate(ang);
+      markersCtx.fillStyle = color;
+      markersCtx.beginPath();
+      markersCtx.moveTo(9, 0);
+      markersCtx.lineTo(-6, -5);
+      markersCtx.lineTo(-6, 5);
+      markersCtx.closePath();
+      markersCtx.fill();
+      markersCtx.restore();
+    } else {
+      markersCtx.fillStyle = color;
+      markersCtx.beginPath();
+      markersCtx.arc(sx, sy, size, 0, Math.PI * 2);
+      markersCtx.fill();
+    }
+
+    markersCtx.fillStyle = color;
+    markersCtx.font = '10px ui-monospace, monospace';
+    markersCtx.fillText(`${Math.round(pos.distanceTo(ship.position))}`, sx + 10, sy - 6);
+  };
+
+  for (const n of npcs) {
+    const color = n.role === 'pirate' ? '#ff5555' : n.role === 'police' ? '#5599ff' : '#55dd88';
+    draw(n.group.position, color, 4);
+  }
+  for (const p of pods) {
+    const color = '#' + (POD_COLORS[p.commodity] ?? 0xffffff).toString(16).padStart(6, '0');
+    draw(p.mesh.position, color, 3);
+  }
+  draw(station.position, '#5cffb0', 5);
+}
 
 // --- Station menu interaction ---
 const menuItems = Array.from(document.querySelectorAll<HTMLLIElement>('.menu-list li'));
@@ -189,6 +303,7 @@ function launch(): void {
 function activateMenu(): void {
   if (menuIndex === 0) launch();
   else if (menuIndex === 1) openMarket();
+  else if (menuIndex === 2) repairHull();
 }
 menuItems.forEach((li, idx) => {
   li.addEventListener('mouseenter', () => setMenuIndex(idx));
@@ -293,6 +408,7 @@ function toggleMap(): void {
 const JUMP_COOLDOWN = 180; // seconds (3 min) between jumps
 let jumpCd = 0;
 let jumping = false;
+let jumpGrace = 0; // brief no-aggro window after arriving
 let jumpPhase = 0; // 0 align, 1 open, 2 fly, 3 done
 let jumpT = 0;
 let jumpTargetId = 0;
@@ -358,6 +474,12 @@ function updateJump(dt: number): void {
     if (jumpRel.dot(jumpDir) > 0) {
       currentId = jumpTargetId;
       rebuildWorld();
+      spawnNpcs();
+      // Arrive in front of the new station, facing it, with a short grace period.
+      ship.position.set(station.position.x, station.position.y, station.position.z + 140);
+      velocity.set(0, 0, 0);
+      ship.quaternion.identity();
+      jumpGrace = 5;
       save();
       jumpPhase = 3;
       jumpT = 0;
@@ -437,7 +559,7 @@ function save(): void {
   try {
     localStorage.setItem(
       SAVE_KEY,
-      JSON.stringify({ seed: galaxySeed, currentId, hull, credits, cargo, fuel }),
+      JSON.stringify({ seed: galaxySeed, currentId, hull, credits, cargo, fuel, shields, combatRating, bounty }),
     );
   } catch {
     /* ignore quota/private-mode errors */
@@ -455,6 +577,9 @@ function load(): void {
       credits?: number;
       cargo?: Record<string, number>;
       fuel?: number;
+      shields?: number;
+      combatRating?: number;
+      bounty?: number;
     };
     if (typeof data.seed === 'number') {
       galaxySeed = data.seed;
@@ -464,6 +589,9 @@ function load(): void {
     if (typeof data.hull === 'number') hull = data.hull;
     if (typeof data.credits === 'number') credits = data.credits;
     if (typeof data.fuel === 'number') fuel = data.fuel;
+    if (typeof data.shields === 'number') shields = data.shields;
+    if (typeof data.combatRating === 'number') combatRating = data.combatRating;
+    if (typeof data.bounty === 'number') bounty = data.bounty;
     if (data.cargo) Object.assign(cargo, data.cargo);
     rebuildWorld();
   } catch {
@@ -472,6 +600,7 @@ function load(): void {
 }
 
 load();
+window.addEventListener('beforeunload', save);
 
 // --- Trading / market ---
 function cargoUsed(): number {
@@ -574,6 +703,390 @@ function renderMarket(): void {
   const status = document.querySelector<HTMLDivElement>('#market-status')!;
   status.textContent = `${credits} cr  ·  Cargo ${cargoUsed()}/${cargoCapacity}`;
 }
+
+// --- Combat ---
+const SHIELD_MAX = 100;
+let shields = SHIELD_MAX;
+let sinceHit = 99; // seconds since last hit (shields regen after a delay)
+let combatRating = 0;
+let bounty = 0;
+const LASER_COST = 8;
+let fireCd = 0;
+const RANKS = ['Green', 'Rookie', 'Regular', 'Veteran', 'Ace', 'Legend'];
+function rankName(): string {
+  return RANKS[Math.min(RANKS.length - 1, Math.floor(combatRating / 3))];
+}
+
+type Role = 'pirate' | 'police' | 'trader';
+interface Npc {
+  group: THREE.Group;
+  vel: THREE.Vector3;
+  hull: number;
+  maxHull: number;
+  role: Role;
+  fireCd: number;
+  wander: THREE.Vector3;
+  cargo: CommodityId[];
+  salvageT: number;
+}
+interface Bolt {
+  mesh: THREE.Mesh;
+  vel: THREE.Vector3;
+  life: number;
+  fromPlayer: boolean;
+}
+const npcs: Npc[] = [];
+const bolts: Bolt[] = [];
+const NPC_SPEED = 30;
+const BOLT_SPEED = 200;
+const BOLT_DMG = 12;
+
+function makeNpc(role: Role, pos: THREE.Vector3): Npc {
+  const color = role === 'pirate' ? 0xff5555 : role === 'police' ? 0x5599ff : 0x55dd88;
+  const group = new THREE.Group();
+  const body = new THREE.Mesh(
+    new THREE.ConeGeometry(1.2, 4, 6),
+    new THREE.MeshStandardMaterial({ color, flatShading: true }),
+  );
+  body.rotation.x = -Math.PI / 2; // point -Z
+  group.add(body);
+  group.position.copy(pos);
+  scene.add(group);
+  const maxHull = role === 'trader' ? 40 : 60;
+  const pool: CommodityId[] = ['food', 'metals', 'computers', 'luxury', 'medicine'];
+  const cargoCount =
+    role === 'trader' ? 4 + Math.floor(Math.random() * 5) : role === 'pirate' ? 1 + Math.floor(Math.random() * 3) : 0;
+  const cargo: CommodityId[] = [];
+  for (let i = 0; i < cargoCount; i++) cargo.push(pool[Math.floor(Math.random() * pool.length)]);
+  return {
+    group,
+    vel: new THREE.Vector3(),
+    hull: maxHull,
+    maxHull,
+    role,
+    fireCd: Math.random() * 2,
+    wander: new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize(),
+    cargo,
+    salvageT: 0,
+  };
+}
+
+function spawnNpcs(): void {
+  for (const n of npcs) scene.remove(n.group);
+  npcs.length = 0;
+  for (const b of bolts) scene.remove(b.mesh);
+  bolts.length = 0;
+  const center = station.position;
+  const add = (role: Role, count: number, rmin: number, rmax: number) => {
+    for (let i = 0; i < count; i++) {
+      const dir = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize();
+      const pos = center.clone().addScaledVector(dir, rmin + Math.random() * (rmax - rmin));
+      npcs.push(makeNpc(role, pos));
+    }
+  };
+  const danger = galaxy[currentId].danger;
+  const pirates = danger <= 1 ? 0 : Math.min(5, Math.ceil(danger / 2)); // 0 safe → 5 at danger 10
+  add('pirate', pirates, 90, 150); // spawn close enough to see
+  add('trader', 2, 120, 200);
+  add('police', 1, 120, 200);
+}
+
+function fireBolt(fromPlayer: boolean, origin: THREE.Vector3, dir: THREE.Vector3, inherit: THREE.Vector3): void {
+  const color = fromPlayer ? 0x66ffff : 0xff8844;
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(0.5, 6, 6), new THREE.MeshBasicMaterial({ color }));
+  mesh.position.copy(origin);
+  scene.add(mesh);
+  // Inherit the shooter's velocity so bolts don't drift off when moving.
+  const vel = dir.clone().multiplyScalar(BOLT_SPEED).add(inherit);
+  bolts.push({ mesh, vel, life: 2.5, fromPlayer });
+}
+
+function hitNpc(index: number, dmg: number): void {
+  const n = npcs[index];
+  n.hull -= dmg;
+  if (n.role !== 'pirate') bounty += 1; // shooting innocents raises your bounty
+  if (n.hull <= 0) {
+    for (const c of n.cargo) {
+      spawnPod(
+        c,
+        n.group.position
+          .clone()
+          .add(new THREE.Vector3((Math.random() - 0.5) * 2, (Math.random() - 0.5) * 2, (Math.random() - 0.5) * 2)),
+      );
+    }
+    scene.remove(n.group);
+    npcs.splice(index, 1);
+    if (n.role === 'pirate') {
+      combatRating++;
+      credits += 50; // bounty payout
+    }
+  }
+}
+
+function hitPlayer(dmg: number): void {
+  if (shields > 0) shields = Math.max(0, shields - dmg);
+  else hull = Math.max(0, hull - dmg);
+  sinceHit = 0;
+  if (hull <= 0) die();
+}
+
+function firePlayer(): void {
+  if (fireCd > 0 || energy < LASER_COST) return;
+  energy -= LASER_COST;
+  fireCd = 0.25;
+  const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(ship.quaternion);
+  fireBolt(true, ship.position.clone().addScaledVector(fwd, 3), fwd, velocity);
+}
+
+function updateNpcs(dt: number): void {
+  const UP = new THREE.Vector3(0, 1, 0);
+  for (const n of npcs) {
+    const toP = new THREE.Vector3().copy(ship.position).sub(n.group.position);
+    const dist = toP.length();
+    const dirP = toP.clone().normalize();
+    const desired = new THREE.Vector3();
+    let fire = false;
+    let fireDir = dirP;
+
+    if (n.role === 'pirate') {
+      if (!docked && jumpGrace <= 0 && dist < 120) {
+        fire = dist < 95;
+        if (dist > 55) desired.copy(dirP);
+        else {
+          desired.crossVectors(dirP, UP).normalize(); // orbit at standoff
+          if (dist < 35) desired.addScaledVector(dirP, -1.5);
+        }
+      } else {
+        // Not fighting: look for nearby salvage and claim it slowly (not while you're docked).
+        const pi = docked ? -1 : nearestPod(n.group.position, 80);
+        if (pi >= 0) {
+          const pod = pods[pi];
+          if (n.group.position.distanceTo(pod.mesh.position) < 6) {
+            n.salvageT += dt;
+            if (n.salvageT > 4) {
+              scene.remove(pod.mesh);
+              pods.splice(pi, 1);
+              n.salvageT = 0;
+            }
+          } else {
+            n.salvageT = 0;
+            desired.copy(pod.mesh.position).sub(n.group.position).normalize();
+          }
+        } else {
+          desired.copy(n.wander);
+          n.salvageT = 0;
+        }
+      }
+    } else if (n.role === 'police') {
+      let best: Npc | null = null;
+      let bd = Infinity;
+      for (const p of npcs) {
+        if (p.role !== 'pirate') continue;
+        const d = p.group.position.distanceTo(n.group.position);
+        if (d < bd) {
+          bd = d;
+          best = p;
+        }
+      }
+      if (best) {
+        const toB = best.group.position.clone().sub(n.group.position).normalize();
+        if (bd > 55) desired.copy(toB);
+        else desired.crossVectors(toB, UP).normalize();
+        fire = bd < 110;
+        fireDir = toB;
+      } else if (bounty > 0 && !docked) {
+        if (dist > 55) desired.copy(dirP);
+        else desired.crossVectors(dirP, UP).normalize();
+        fire = dist < 110;
+      } else desired.copy(n.wander);
+    } else {
+      // Trader: flee when damaged.
+      desired.copy(n.hull < n.maxHull && dist < 200 ? dirP.clone().negate() : n.wander);
+    }
+
+    // Separation from other NPCs (no stacking).
+    for (const o of npcs) {
+      if (o === n) continue;
+      const d = n.group.position.distanceTo(o.group.position);
+      if (d < 12 && d > 0.01) {
+        desired.addScaledVector(
+          new THREE.Vector3().copy(n.group.position).sub(o.group.position).normalize(),
+          (12 - d) / 12,
+        );
+      }
+    }
+    // Don't ram the player.
+    if (dist < 40 && dist > 0.01) desired.addScaledVector(dirP, -2);
+
+    if (desired.lengthSq() < 0.0001) desired.copy(n.wander);
+    desired.normalize();
+
+    n.vel.lerp(desired.multiplyScalar(NPC_SPEED), 1 - Math.exp(-1.5 * dt));
+    n.group.position.addScaledVector(n.vel, dt);
+    if (n.vel.lengthSq() > 0.01) n.group.lookAt(n.group.position.clone().add(n.vel));
+    if (n.vel.lengthSq() < 1 && Math.random() < 0.01) {
+      n.wander.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize();
+    }
+    n.fireCd -= dt;
+    if (fire && n.fireCd <= 0) {
+      fireBolt(false, n.group.position.clone(), fireDir, n.vel);
+      n.fireCd = n.role === 'pirate' ? 2.0 : 1.6;
+    }
+  }
+}
+
+function updateBolts(dt: number): void {
+  for (let i = bolts.length - 1; i >= 0; i--) {
+    const b = bolts[i];
+    b.mesh.position.addScaledVector(b.vel, dt);
+    b.life -= dt;
+    let dead = b.life <= 0;
+    if (!dead && b.fromPlayer) {
+      for (let j = npcs.length - 1; j >= 0; j--) {
+        if (b.mesh.position.distanceTo(npcs[j].group.position) < 4) {
+          hitNpc(j, BOLT_DMG);
+          dead = true;
+          break;
+        }
+      }
+    } else if (!dead) {
+      if (b.mesh.position.distanceTo(ship.position) < 4) {
+        hitPlayer(BOLT_DMG);
+        dead = true;
+      }
+    }
+    if (dead) {
+      scene.remove(b.mesh);
+      bolts.splice(i, 1);
+    }
+  }
+}
+
+spawnNpcs();
+
+// --- Death, cargo pods & salvage ---
+const POD_COLORS: Record<string, number> = {
+  food: 0x7bd66b,
+  metals: 0xaaaaaa,
+  computers: 0x66d9ff,
+  luxury: 0xffd766,
+  medicine: 0xff6b9e,
+};
+interface Pod {
+  mesh: THREE.Mesh;
+  commodity: CommodityId;
+  vel: THREE.Vector3;
+  t: number;
+}
+interface Debris {
+  mesh: THREE.Mesh;
+  vel: THREE.Vector3;
+  life: number;
+}
+const pods: Pod[] = [];
+const debris: Debris[] = [];
+let dead = false;
+let respawnT = 0;
+
+function spawnPod(commodity: CommodityId, pos: THREE.Vector3): void {
+  const color = POD_COLORS[commodity] ?? 0xffffff;
+  const mesh = new THREE.Mesh(
+    new THREE.BoxGeometry(1.2, 1.2, 1.2),
+    new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.7 }),
+  );
+  mesh.position.copy(pos);
+  scene.add(mesh);
+  const dir = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize();
+  pods.push({ mesh, commodity, vel: dir.multiplyScalar(0.3), t: Math.random() * 10 }); // slow drift, no drag
+}
+
+function nearestPod(pos: THREE.Vector3, range: number): number {
+  let best = -1;
+  let bd = range;
+  for (let i = 0; i < pods.length; i++) {
+    const d = pods[i].mesh.position.distanceTo(pos);
+    if (d < bd) {
+      bd = d;
+      best = i;
+    }
+  }
+  return best;
+}
+
+function spawnDebris(pos: THREE.Vector3): void {
+  for (let i = 0; i < 16; i++) {
+    const mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.8, 0.8, 0.8),
+      new THREE.MeshStandardMaterial({ color: 0x888888, flatShading: true }),
+    );
+    mesh.position.copy(pos);
+    scene.add(mesh);
+    const vel = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5)
+      .normalize()
+      .multiplyScalar(5 + Math.random() * 5);
+    debris.push({ mesh, vel, life: 1.5 });
+  }
+}
+
+function updatePods(dt: number): void {
+  for (const p of pods) {
+    p.mesh.position.addScaledVector(p.vel, dt); // no drag
+    p.t += dt;
+    p.mesh.scale.setScalar(1 + Math.sin(p.t * 6) * 0.15); // pulse
+    p.mesh.rotation.y += dt;
+  }
+}
+
+function updateDebris(dt: number): void {
+  for (let i = debris.length - 1; i >= 0; i--) {
+    const d = debris[i];
+    d.mesh.position.addScaledVector(d.vel, dt);
+    d.life -= dt;
+    if (d.life <= 0) {
+      scene.remove(d.mesh);
+      debris.splice(i, 1);
+    }
+  }
+}
+
+function die(): void {
+  if (dead) return;
+  dead = true;
+  respawnT = 10;
+  // Drop cargo as pods (fuel is retained, not dropped).
+  let total = 0;
+  for (const id in cargo) total += cargo[id];
+  for (const id in cargo) {
+    const count = cargo[id];
+    for (let i = 0; i < count; i++) {
+      spawnPod(
+        id as CommodityId,
+        ship.position
+          .clone()
+          .add(new THREE.Vector3((Math.random() - 0.5) * 2, (Math.random() - 0.5) * 2, (Math.random() - 0.5) * 2)),
+      );
+    }
+  }
+  for (const k in cargo) delete cargo[k];
+  credits = Math.floor(credits * 0.99); // lose 1% credits
+  if (total > 0) showToast(`Ship destroyed — ${total} cargo pod${total > 1 ? 's' : ''} ejected`);
+  spawnDebris(ship.position);
+  ship.visible = false;
+  document.body.classList.add('dead');
+}
+
+function respawn(): void {
+  dead = false;
+  respawnT = 0;
+  ship.position.set(station.position.x, station.position.y, station.position.z + 140);
+  velocity.set(0, 0, 0);
+  hull = HULL_MAX;
+  shields = SHIELD_MAX;
+  energy = ENERGY_MAX;
+  sinceHit = 99;
+  document.body.classList.remove('dead');
+  save();
+}
 const X_AXIS = new THREE.Vector3(1, 0, 0);
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
@@ -589,7 +1102,7 @@ const orbitEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 const tmpV = new THREE.Vector3();
 
 function updateFlight(dt: number): void {
-  if (docked || mapOpen || marketOpen) {
+  if (docked || mapOpen || marketOpen || dead) {
     velocity.set(0, 0, 0);
     return;
   }
@@ -652,17 +1165,17 @@ function updateFlight(dt: number): void {
 }
 
 function updateCamera(dt: number): void {
-  ship.visible = !cockpit;
+  ship.visible = !cockpit && !dead;
 
   // First-person cockpit: rigidly at the canopy, looking forward, no spring.
   if (cockpit) {
-    camOffset.set(0, 0.6, -0.8).applyQuaternion(ship.quaternion);
+    camOffset.set(0, 0, -0.8).applyQuaternion(ship.quaternion); // on the ship's axis
     camDesired.copy(ship.position).add(camOffset);
     camera.position.copy(camDesired);
     up.copy(Y_AXIS).applyQuaternion(ship.quaternion);
     camera.up.copy(up);
     forward.set(0, 0, -1).applyQuaternion(ship.quaternion);
-    camTarget.copy(ship.position).addScaledVector(forward, 10);
+    camTarget.copy(camera.position).addScaledVector(forward, 10); // look straight along the nose
     camera.lookAt(camTarget);
     return;
   }
@@ -710,6 +1223,7 @@ function updateProjection(): void {
     resizeMap();
     drawMap();
   }
+  resizeMarkers();
 }
 
 window.addEventListener('resize', updateProjection);
@@ -720,10 +1234,52 @@ const clock = new THREE.Clock();
 function animate(): void {
   const dt = Math.min(clock.getDelta(), 0.05); // clamp big frame gaps
   if (jumpCd > 0) jumpCd = Math.max(0, jumpCd - dt);
+  if (jumpGrace > 0) jumpGrace = Math.max(0, jumpGrace - dt);
   if (jumping) updateJump(dt);
   else updateFlight(dt);
   updateCamera(dt);
   starfield.update(ship.position);
+
+  // Combat.
+  fireCd -= dt;
+  if (keys.has('Space') && !docked && !mapOpen && !marketOpen && !jumping && !dead) firePlayer();
+  updateNpcs(dt);
+  updateBolts(dt);
+  updatePods(dt);
+  updateDebris(dt);
+  sinceHit += dt;
+  if (sinceHit > 4 && shields < SHIELD_MAX) shields = Math.min(SHIELD_MAX, shields + 10 * dt);
+
+  if (dead) {
+    respawnT -= dt;
+    deathTimer.textContent = `SHIP DESTROYED — respawning in ${Math.max(0, Math.ceil(respawnT))}`;
+    if (respawnT <= 0) respawn();
+  } else {
+    // Collect nearby pods (within ~20), aggregated into one message.
+    const gained: Record<string, number> = {};
+    for (let i = pods.length - 1; i >= 0; i--) {
+      const p = pods[i];
+      if (p.mesh.position.distanceTo(ship.position) < 20 && cargoUsed() < cargoCapacity) {
+        gained[p.commodity] = (gained[p.commodity] || 0) + 1;
+        cargo[p.commodity] = (cargo[p.commodity] || 0) + 1;
+        scene.remove(p.mesh);
+        pods.splice(i, 1);
+      }
+    }
+    const parts = Object.entries(gained).map(
+      ([k, v]) => `+${v} ${k.charAt(0).toUpperCase() + k.slice(1)}`,
+    );
+    if (parts.length) {
+      showToast(`Captured ${parts.join(', ')}`);
+      save();
+    }
+  }
+
+  if (toastT > 0) {
+    toastT -= dt;
+    if (toastT <= 0) toastEl.classList.remove('show');
+  }
+  if (docked) updateMenuLabels();
 
   // Engine flames: small red on normal thrust, huge blue on afterburner.
   normalFlame.visible = thrusting && !boosting;
@@ -743,6 +1299,7 @@ function animate(): void {
   const hullPct = `${(hull / HULL_MAX) * 100}%`;
   const jumpPct = `${(jumpCd / JUMP_COOLDOWN) * 100}%`; // drains as it cools
   const fuelPct = `${(fuel / FUEL_MAX) * 100}%`;
+  const shieldPct = `${(shields / SHIELD_MAX) * 100}%`;
   speedEl.textContent = String(speed);
   creditsEl.textContent = String(credits);
   energyFill.style.width = energyPct;
@@ -755,6 +1312,9 @@ function animate(): void {
   mapJump.style.width = jumpPct;
   fuelFill.style.width = fuelPct;
   ckFuel.style.width = fuelPct;
+  shieldFill.style.width = shieldPct;
+  ckShield.style.width = shieldPct;
+  rankEl.textContent = rankName() + (bounty > 0 ? ` · BOUNTY ${bounty}` : '');
 
   // Station: spin far away, hold still when close (docking assist) or inside.
   const dist = ship.position.distanceTo(station.position);
@@ -799,19 +1359,25 @@ function animate(): void {
     if (impact > 12) hull = Math.max(0, hull - DOCK_DAMAGE);
   }
 
+  let salvageD = Infinity;
+  for (const p of pods) salvageD = Math.min(salvageD, p.mesh.position.distanceTo(ship.position));
+
   statusEl.textContent = docked
     ? 'DOCKED'
     : inBay
       ? 'DOCKING…'
-      : dist < STATION_NEAR
-        ? 'STATION NEAR'
-        : '';
+      : salvageD < 120
+        ? `SALVAGE ${Math.round(salvageD)}`
+        : dist < STATION_NEAR
+          ? 'STATION NEAR'
+          : '';
 
   if (mapOpen) {
     mapRecharge.textContent = jumpCd > 0 ? `COOLDOWN ${fmtTime(jumpCd)}` : 'JUMP READY';
   }
 
   renderer.render(scene, camera);
+  drawMarkers();
   requestAnimationFrame(animate);
 }
 animate();

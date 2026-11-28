@@ -21,6 +21,7 @@ npm run preview  # preview the production build locally
 - **← / →** or **A / D** – roll left / right
 - **↓ / ↑** – pull back = nose up, push = nose down (plane-style)
 - **Shift** – afterburner (spools up, drains energy, recharges when released)
+- **Space** – fire lasers
 - **C** – toggle cockpit / chase view
 - **M** – galaxy map (click a system, **Enter** to jump, **M** to close)
 - **Enter** – activate menu item (when docked); **↑/↓** or mouse to select

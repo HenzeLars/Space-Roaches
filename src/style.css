@@ -25,6 +25,54 @@ canvas {
   display: block;
 }
 
+#markers {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 5;
+  pointer-events: none;
+}
+
+#crosshair {
+  position: fixed;
+  top: 58%;
+  left: 50%;
+  width: 18px;
+  height: 18px;
+  transform: translate(-50%, -50%);
+  z-index: 6;
+  pointer-events: none;
+  display: none;
+}
+
+body.cockpit #crosshair {
+  display: block;
+}
+
+#crosshair::before,
+#crosshair::after {
+  content: '';
+  position: absolute;
+  background: rgba(160, 220, 255, 0.85);
+}
+
+#crosshair::before {
+  left: 50%;
+  top: 0;
+  width: 1px;
+  height: 100%;
+  transform: translateX(-50%);
+}
+
+#crosshair::after {
+  top: 50%;
+  left: 0;
+  height: 1px;
+  width: 100%;
+  transform: translateY(-50%);
+}
+
 /* --- HUD overlay --- */
 #hud {
   position: fixed;
@@ -83,6 +131,10 @@ canvas {
 
 .bar-fuel {
   background: linear-gradient(90deg, #ffd27f, #ff9d5c);
+}
+
+.bar-shield {
+  background: linear-gradient(90deg, #66e0ff, #5c9bff);
 }
 
 .status {
@@ -285,6 +337,51 @@ body.market #market {
   font-size: 12px;
   opacity: 0.6;
   border-top: 1px solid #1a2338;
+}
+
+/* --- Death overlay --- */
+#death {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.55);
+}
+
+body.dead #death {
+  display: flex;
+}
+
+#death-timer {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 22px;
+  letter-spacing: 0.2em;
+  color: #ff6b6b;
+  text-shadow: 0 0 10px rgba(255, 60, 60, 0.7);
+}
+
+#toast {
+  position: fixed;
+  top: 58%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 40;
+  padding: 8px 16px;
+  background: rgba(10, 20, 30, 0.85);
+  border: 1px solid #2a3550;
+  color: #9fe0ff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  letter-spacing: 0.06em;
+  opacity: 0;
+  transition: opacity 0.2s;
+  pointer-events: none;
+}
+
+#toast.show {
+  opacity: 1;
 }
 
 /* --- Cockpit overlay (shown in cockpit view) --- */

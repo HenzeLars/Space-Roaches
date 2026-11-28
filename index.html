@@ -7,6 +7,8 @@
   </head>
   <body>
     <div id="app"></div>
+    <canvas id="markers"></canvas>
+    <div id="crosshair"></div>
     <div id="hud">
       <div class="hud-row">
         <span class="hud-label">CR</span>
@@ -21,6 +23,10 @@
         <div class="hud-bar"><div id="energy-fill" class="hud-bar-fill"></div></div>
       </div>
       <div class="hud-row">
+        <span class="hud-label">SHLD</span>
+        <div class="hud-bar"><div id="shield-fill" class="hud-bar-fill bar-shield"></div></div>
+      </div>
+      <div class="hud-row">
         <span class="hud-label">HULL</span>
         <div class="hud-bar"><div id="hull-fill" class="hud-bar-fill bar-hull"></div></div>
       </div>
@@ -31,6 +37,10 @@
       <div class="hud-row">
         <span class="hud-label">FUEL</span>
         <div class="hud-bar"><div id="fuel-fill" class="hud-bar-fill bar-fuel"></div></div>
+      </div>
+      <div class="hud-row">
+        <span class="hud-label">RANK</span>
+        <span id="rank" class="hud-value">Green</span>
       </div>
     </div>
     <div id="cockpit">
@@ -45,6 +55,10 @@
         <div class="ck-gauge ck-gauge-wide">
           <span class="ck-label">NRG</span>
           <div class="ck-bar"><div id="ck-energy-fill" class="ck-bar-fill"></div></div>
+        </div>
+        <div class="ck-gauge ck-gauge-wide">
+          <span class="ck-label">SHLD</span>
+          <div class="ck-bar"><div id="ck-shield-fill" class="ck-bar-fill bar-shield"></div></div>
         </div>
         <div class="ck-gauge ck-gauge-wide">
           <span class="ck-label">HULL</span>
@@ -92,6 +106,8 @@
         <div class="market-hint">Esc to close</div>
       </div>
     </div>
+    <div id="death"><span id="death-timer">SHIP DESTROYED</span></div>
+    <div id="toast"></div>
     <div id="menu">
       <div class="menu-panel">
         <h1 class="menu-title">STATION</h1>
@@ -99,6 +115,7 @@
         <ul class="menu-list">
           <li class="menu-active">▶ Launch</li>
           <li>Market</li>
+          <li id="menu-repair">Repair Hull</li>
           <li>Shipyard <span>— Phase 7</span></li>
           <li>Contracts <span>— Phase 8</span></li>
         </ul>
