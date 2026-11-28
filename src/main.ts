@@ -5,6 +5,7 @@ import { createStarfield } from './starfield';
 import { createStarSystem } from './world';
 import { createStation } from './station';
 import { generateGalaxy, GALAXY_RADIUS } from './galaxy';
+import { generateMarket, type MarketListing } from './trade';
 
 // --- Renderer ---
 const app = document.querySelector<HTMLDivElement>('#app')!;
@@ -67,12 +68,17 @@ const BAY_Z_FRONT = 30;
 const DOCK_DEPTH_FRAC = 0.3; // dock once this fraction (~30%) into the tunnel
 const DOCK_DAMAGE = 25; // hull lost on a hard impact
 const HULL_MAX = 100;
+const FUEL_MAX = 10; // separate fuel tank (not cargo)
 
 // --- Input ---
 const keys = new Set<string>();
 let cockpit = false;
 window.addEventListener('keydown', (e) => {
   if (jumping) return;
+  if (marketOpen) {
+    if (e.code === 'Escape') closeMarket();
+    return;
+  }
   if (e.code === 'KeyC' && !e.repeat) {
     cockpit = !cockpit;
     document.body.classList.toggle('cockpit', cockpit);
@@ -146,7 +152,14 @@ let undockGrace = false; // block re-docking until we leave the bay
 let hull = HULL_MAX;
 let menuIndex = 0;
 let mapOpen = false;
+let credits = 1000;
+let fuel = FUEL_MAX;
+const cargoCapacity = 20;
+const cargo: Record<string, number> = {};
+let marketOpen = false;
+let market: MarketListing[] = [];
 const speedEl = document.querySelector<HTMLSpanElement>('#speed')!;
+const creditsEl = document.querySelector<HTMLSpanElement>('#credits')!;
 const energyFill = document.querySelector<HTMLDivElement>('#energy-fill')!;
 const ckSpeed = document.querySelector<HTMLSpanElement>('#ck-speed')!;
 const ckEnergy = document.querySelector<HTMLDivElement>('#ck-energy-fill')!;
@@ -156,6 +169,8 @@ const ckHull = document.querySelector<HTMLDivElement>('#ck-hull-fill')!;
 const jumpFill = document.querySelector<HTMLDivElement>('#jump-fill')!;
 const ckJump = document.querySelector<HTMLDivElement>('#ck-jump-fill')!;
 const mapJump = document.querySelector<HTMLDivElement>('#map-jump-fill')!;
+const fuelFill = document.querySelector<HTMLDivElement>('#fuel-fill')!;
+const ckFuel = document.querySelector<HTMLDivElement>('#ck-fuel-fill')!;
 
 // --- Station menu interaction ---
 const menuItems = Array.from(document.querySelectorAll<HTMLLIElement>('.menu-list li'));
@@ -172,7 +187,8 @@ function launch(): void {
   velocity.addScaledVector(tmpV, 15);
 }
 function activateMenu(): void {
-  if (menuIndex === 0) launch(); // "Launch"; other items are placeholders for now
+  if (menuIndex === 0) launch();
+  else if (menuIndex === 1) openMarket();
 }
 menuItems.forEach((li, idx) => {
   li.addEventListener('mouseenter', () => setMenuIndex(idx));
@@ -239,16 +255,28 @@ function drawMap(): void {
   }
 }
 
+function jumpCost(toId: number): number {
+  const a = galaxy[currentId];
+  const b = galaxy[toId];
+  const d = Math.hypot(a.x - b.x, a.y - b.y);
+  const D = GALAXY_RADIUS * 2; // map diameter
+  if (d > 0.8 * D) return 3; // crossing >80% of the map
+  if (d > D / 3) return 2; // more than a third
+  return 1;
+}
+
 function updateMapInfo(): void {
   if (jumpTarget === null) {
     mapInfo.textContent = 'Select a system';
     return;
   }
   const sys = galaxy[jumpTarget];
+  const costLine =
+    sys.id === currentId ? 'Current system' : `Jump cost: ${jumpCost(sys.id)} fuel`;
   mapInfo.textContent =
     `${sys.name}  ·  ${sys.economy}  ·  ${sys.government}\n` +
     `Tech ${sys.techLevel}  ·  Danger ${sys.danger}\n` +
-    `${sys.description}\n\n[Enter] Jump here`;
+    `${sys.description}\n\n${costLine}  ·  [Enter] Jump`;
 }
 
 function toggleMap(): void {
@@ -262,7 +290,7 @@ function toggleMap(): void {
 }
 
 // --- Hyperspace jump animation + cooldown ---
-const JUMP_COOLDOWN = 300; // seconds (5 min) between jumps
+const JUMP_COOLDOWN = 180; // seconds (3 min) between jumps
 let jumpCd = 0;
 let jumping = false;
 let jumpPhase = 0; // 0 align, 1 open, 2 fly, 3 done
@@ -349,7 +377,13 @@ function updateJump(dt: number): void {
 function doJump(id: number): void {
   if (jumping) return;
   if (jumpCd > 0) {
-    mapInfo.textContent = `Jump drive recharging: ${fmtTime(jumpCd)}`;
+    mapInfo.textContent = `Jump drive cooling down: ${fmtTime(jumpCd)}`;
+    drawMap();
+    return;
+  }
+  const cost = jumpCost(id);
+  if (fuel < cost) {
+    mapInfo.textContent = `Need ${cost} fuel for this jump (have ${fuel})`;
     drawMap();
     return;
   }
@@ -362,6 +396,7 @@ function doJump(id: number): void {
   jumping = true;
   jumpPhase = 0;
   jumpT = 0;
+  fuel -= cost; // each jump burns fuel by distance
 
   // Turn away from the station (toward open space) and open a portal ahead.
   jumpDir.copy(ship.position).sub(station.position);
@@ -400,7 +435,10 @@ mapCanvas.addEventListener('click', (e) => {
 
 function save(): void {
   try {
-    localStorage.setItem(SAVE_KEY, JSON.stringify({ seed: galaxySeed, currentId, hull }));
+    localStorage.setItem(
+      SAVE_KEY,
+      JSON.stringify({ seed: galaxySeed, currentId, hull, credits, cargo, fuel }),
+    );
   } catch {
     /* ignore quota/private-mode errors */
   }
@@ -410,13 +448,23 @@ function load(): void {
   try {
     const raw = localStorage.getItem(SAVE_KEY);
     if (!raw) return;
-    const data = JSON.parse(raw) as { seed?: number; currentId?: number; hull?: number };
+    const data = JSON.parse(raw) as {
+      seed?: number;
+      currentId?: number;
+      hull?: number;
+      credits?: number;
+      cargo?: Record<string, number>;
+      fuel?: number;
+    };
     if (typeof data.seed === 'number') {
       galaxySeed = data.seed;
       galaxy = generateGalaxy(GALAXY_COUNT, galaxySeed);
     }
     if (typeof data.currentId === 'number') currentId = data.currentId;
     if (typeof data.hull === 'number') hull = data.hull;
+    if (typeof data.credits === 'number') credits = data.credits;
+    if (typeof data.fuel === 'number') fuel = data.fuel;
+    if (data.cargo) Object.assign(cargo, data.cargo);
     rebuildWorld();
   } catch {
     /* corrupt save -> ignore */
@@ -424,6 +472,108 @@ function load(): void {
 }
 
 load();
+
+// --- Trading / market ---
+function cargoUsed(): number {
+  let n = 0;
+  for (const k in cargo) n += cargo[k];
+  return n;
+}
+
+function openMarket(): void {
+  market = generateMarket(galaxy[currentId], galaxySeed);
+  marketOpen = true;
+  document.body.classList.add('market');
+  renderMarket();
+}
+
+function closeMarket(): void {
+  marketOpen = false;
+  document.body.classList.remove('market');
+}
+
+function trade(id: string, buy: boolean): void {
+  const l = market.find((x) => x.commodity.id === id);
+  if (!l) return;
+  const sell = Math.max(1, Math.floor(l.price * 0.9)); // sell 10% below buy
+
+  // Fuel trades from the tank, never from cargo.
+  if (id === 'fuel') {
+    if (buy) {
+      if (fuel >= FUEL_MAX || credits < l.price || l.quantity <= 0) return;
+      credits -= l.price;
+      fuel++;
+      l.quantity--;
+    } else {
+      if (fuel <= 0) return;
+      credits += sell;
+      fuel--;
+      l.quantity++;
+    }
+    renderMarket();
+    save();
+    return;
+  }
+
+  const have = cargo[id] || 0;
+  if (buy) {
+    if (l.quantity <= 0 || credits < l.price || cargoUsed() >= cargoCapacity) return;
+    credits -= l.price;
+    cargo[id] = have + 1;
+    l.quantity--;
+  } else {
+    if (have <= 0) return;
+    credits += sell;
+    cargo[id] = have - 1;
+    l.quantity++;
+  }
+  renderMarket();
+  save();
+}
+
+function renderMarket(): void {
+  const sys = galaxy[currentId];
+  const info = document.querySelector<HTMLDivElement>('#market-info')!;
+  let cheap = market[0];
+  let pricey = market[0];
+  for (const l of market) {
+    if (l.price / l.commodity.basePrice < cheap.price / cheap.commodity.basePrice) cheap = l;
+    if (l.price / l.commodity.basePrice > pricey.price / pricey.commodity.basePrice) pricey = l;
+  }
+  info.textContent =
+    `${sys.name}  ·  ${sys.economy}  ·  ${sys.government}\n` +
+    `Tech ${sys.techLevel}  ·  Danger ${sys.danger}\n` +
+    `${sys.description}\n` +
+    `Cheap here: ${cheap.commodity.name}  ·  Pricey: ${pricey.commodity.name}`;
+
+  const rows = document.querySelector<HTMLTableSectionElement>('#market-rows')!;
+  rows.innerHTML = '';
+  for (const l of market) {
+    const owned = l.commodity.id === 'fuel' ? fuel : cargo[l.commodity.id] || 0;
+    const sell = Math.max(1, Math.floor(l.price * 0.9));
+    const ratio = l.price / l.commodity.basePrice;
+    const cls = ratio < 0.9 ? 'price-good' : ratio > 1.1 ? 'price-bad' : '';
+    const tr = document.createElement('tr');
+    tr.innerHTML =
+      `<td>${l.commodity.name}</td>` +
+      `<td class="${cls}">${l.price} cr</td>` +
+      `<td class="${cls}">${sell} cr</td>` +
+      `<td>${l.commodity.basePrice} cr</td>` +
+      `<td>${owned}</td>` +
+      `<td>${l.quantity}</td>` +
+      `<td><button data-buy="${l.commodity.id}">Buy</button> ` +
+      `<button data-sell="${l.commodity.id}">Sell</button></td>`;
+    rows.appendChild(tr);
+  }
+  rows.querySelectorAll<HTMLButtonElement>('button[data-buy]').forEach((b) => {
+    b.onclick = () => trade(b.dataset.buy!, true);
+  });
+  rows.querySelectorAll<HTMLButtonElement>('button[data-sell]').forEach((b) => {
+    b.onclick = () => trade(b.dataset.sell!, false);
+  });
+  const status = document.querySelector<HTMLDivElement>('#market-status')!;
+  status.textContent = `${credits} cr  ·  Cargo ${cargoUsed()}/${cargoCapacity}`;
+}
 const X_AXIS = new THREE.Vector3(1, 0, 0);
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
@@ -439,7 +589,7 @@ const orbitEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 const tmpV = new THREE.Vector3();
 
 function updateFlight(dt: number): void {
-  if (docked || mapOpen) {
+  if (docked || mapOpen || marketOpen) {
     velocity.set(0, 0, 0);
     return;
   }
@@ -591,8 +741,10 @@ function animate(): void {
   const speed = Math.round(velocity.length());
   const energyPct = `${(energy / ENERGY_MAX) * 100}%`;
   const hullPct = `${(hull / HULL_MAX) * 100}%`;
-  const jumpPct = `${(jumpCd > 0 ? 1 - jumpCd / JUMP_COOLDOWN : 1) * 100}%`;
+  const jumpPct = `${(jumpCd / JUMP_COOLDOWN) * 100}%`; // drains as it cools
+  const fuelPct = `${(fuel / FUEL_MAX) * 100}%`;
   speedEl.textContent = String(speed);
+  creditsEl.textContent = String(credits);
   energyFill.style.width = energyPct;
   ckSpeed.textContent = String(speed);
   ckEnergy.style.width = energyPct;
@@ -601,6 +753,8 @@ function animate(): void {
   jumpFill.style.width = jumpPct;
   ckJump.style.width = jumpPct;
   mapJump.style.width = jumpPct;
+  fuelFill.style.width = fuelPct;
+  ckFuel.style.width = fuelPct;
 
   // Station: spin far away, hold still when close (docking assist) or inside.
   const dist = ship.position.distanceTo(station.position);
@@ -654,7 +808,7 @@ function animate(): void {
         : '';
 
   if (mapOpen) {
-    mapRecharge.textContent = jumpCd > 0 ? `RECHARGE ${fmtTime(jumpCd)}` : 'JUMP READY';
+    mapRecharge.textContent = jumpCd > 0 ? `COOLDOWN ${fmtTime(jumpCd)}` : 'JUMP READY';
   }
 
   renderer.render(scene, camera);

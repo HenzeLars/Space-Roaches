@@ -9,6 +9,10 @@
     <div id="app"></div>
     <div id="hud">
       <div class="hud-row">
+        <span class="hud-label">CR</span>
+        <span id="credits" class="hud-value">0</span>
+      </div>
+      <div class="hud-row">
         <span class="hud-label">SPD</span>
         <span id="speed" class="hud-value">0</span>
       </div>
@@ -23,6 +27,10 @@
       <div class="hud-row">
         <span class="hud-label">JUMP</span>
         <div class="hud-bar"><div id="jump-fill" class="hud-bar-fill bar-jump"></div></div>
+      </div>
+      <div class="hud-row">
+        <span class="hud-label">FUEL</span>
+        <div class="hud-bar"><div id="fuel-fill" class="hud-bar-fill bar-fuel"></div></div>
       </div>
     </div>
     <div id="cockpit">
@@ -46,6 +54,10 @@
           <span class="ck-label">JUMP</span>
           <div class="ck-bar"><div id="ck-jump-fill" class="ck-bar-fill bar-jump"></div></div>
         </div>
+        <div class="ck-gauge ck-gauge-wide">
+          <span class="ck-label">FUEL</span>
+          <div class="ck-bar"><div id="ck-fuel-fill" class="ck-bar-fill bar-fuel"></div></div>
+        </div>
         <div class="ck-dial"></div>
       </div>
     </div>
@@ -64,13 +76,29 @@
         <div class="map-info" id="map-info">Select a system</div>
       </div>
     </div>
+    <div id="market">
+      <div class="market-panel">
+        <div class="market-header">
+          <span>MARKET</span>
+          <span id="market-status" class="market-status"></span>
+        </div>
+        <div id="market-info" class="market-info"></div>
+        <table class="market-table">
+          <thead>
+            <tr><th>Commodity</th><th>Buy</th><th>Sell</th><th>Avg</th><th>Owned</th><th>Stock</th><th>Trade</th></tr>
+          </thead>
+          <tbody id="market-rows"></tbody>
+        </table>
+        <div class="market-hint">Esc to close</div>
+      </div>
+    </div>
     <div id="menu">
       <div class="menu-panel">
         <h1 class="menu-title">STATION</h1>
         <p class="menu-sub">Docking complete</p>
         <ul class="menu-list">
           <li class="menu-active">▶ Launch</li>
-          <li>Market <span>— Phase 5</span></li>
+          <li>Market</li>
           <li>Shipyard <span>— Phase 7</span></li>
           <li>Contracts <span>— Phase 8</span></li>
         </ul>
