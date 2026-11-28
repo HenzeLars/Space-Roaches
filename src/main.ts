@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import './style.css';
 import { createShip } from './ship';
+import { createStarfield } from './starfield';
 
 // --- Renderer ---
 const app = document.querySelector<HTMLDivElement>('#app')!;
@@ -31,15 +32,38 @@ scene.add(sun);
 const ship = createShip();
 scene.add(ship);
 
+// --- Starfield backdrop ---
+const starfield = createStarfield();
+scene.add(starfield.points);
+
 // --- Input ---
 const keys = new Set<string>();
 window.addEventListener('keydown', (e) => keys.add(e.code));
 window.addEventListener('keyup', (e) => keys.delete(e.code));
 
+// --- Mouse look: hold left button + drag to orbit the view around the ship ---
+let dragging = false;
+let orbitYaw = 0;
+let orbitPitch = 0;
+const ORBIT_LIMIT = Math.PI / 2 - 0.01;
+window.addEventListener('mousedown', (e) => {
+  if (e.button === 0) dragging = true;
+});
+window.addEventListener('mouseup', (e) => {
+  if (e.button === 0) dragging = false;
+});
+window.addEventListener('mousemove', (e) => {
+  if (!dragging) return;
+  orbitYaw -= e.movementX * 0.005;
+  orbitPitch -= e.movementY * 0.005;
+  orbitPitch = Math.max(-ORBIT_LIMIT, Math.min(ORBIT_LIMIT, orbitPitch));
+});
+
 // --- Flight tuning (arcade / snappy) ---
 const TURN_SPEED = 1.6; // rad per second
 const THRUST = 30; // units per second^2
 const MAX_SPEED = 80; // units per second
+const CAM_FOLLOW = 15; // rotational spring speed; lower = more lag/reveal, higher = tighter
 
 const velocity = new THREE.Vector3();
 const X_AXIS = new THREE.Vector3(1, 0, 0);
@@ -50,6 +74,10 @@ const up = new THREE.Vector3();
 const tmpQuat = new THREE.Quaternion();
 const camTarget = new THREE.Vector3();
 const camDesired = new THREE.Vector3();
+const camOffset = new THREE.Vector3();
+const camQuat = ship.quaternion.clone(); // camera's own (lagging) orientation
+const baseOffset = new THREE.Vector3(0, 4, 12); // behind (+Z) and above the ship
+const orbitEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 
 function updateFlight(dt: number): void {
   // Roll (A/D) around the ship's forward axis.
@@ -61,10 +89,11 @@ function updateFlight(dt: number): void {
     ship.quaternion.multiply(tmpQuat);
   }
 
-  // Pitch (Up/Down) around the ship's local X axis — nose up / down.
+  // Pitch (Up/Down) around the ship's local X axis.
+  // Pull back (Down) = nose up, like every plane sim.
   let pitch = 0;
-  if (keys.has('ArrowUp')) pitch += 1;
-  if (keys.has('ArrowDown')) pitch -= 1;
+  if (keys.has('ArrowDown')) pitch += 1;
+  if (keys.has('ArrowUp')) pitch -= 1;
   if (pitch !== 0) {
     tmpQuat.setFromAxisAngle(X_AXIS, pitch * TURN_SPEED * dt);
     ship.quaternion.multiply(tmpQuat);
@@ -82,28 +111,58 @@ function updateFlight(dt: number): void {
   ship.position.addScaledVector(velocity, dt);
 }
 
-function updateCamera(): void {
-  forward.set(0, 0, -1).applyQuaternion(ship.quaternion);
-  up.copy(Y_AXIS).applyQuaternion(ship.quaternion);
-  camDesired.copy(ship.position).addScaledVector(forward, -12).addScaledVector(up, 4);
-  camera.position.lerp(camDesired, 0.1);
-  camTarget.copy(ship.position).addScaledVector(forward, 6);
+function updateCamera(dt: number): void {
+  // Ease the orbit back to center when not dragging.
+  if (!dragging) {
+    const k = 1 - Math.exp(-4 * dt);
+    orbitYaw += (0 - orbitYaw) * k;
+    orbitPitch += (0 - orbitPitch) * k;
+  }
+
+  // Rotational spring: the camera's ORIENTATION lags the ship, then catches
+  // back up. This reveals the ship from top/bottom DURING a pull and returns
+  // to the default chase view afterwards. The position is always rigidly
+  // behind this lagging orientation, so there's no positional side-swing.
+  const follow = 1 - Math.exp(-CAM_FOLLOW * dt);
+  camQuat.slerp(ship.quaternion, follow);
+
+  // Base chase offset, rotated by the mouse orbit, then by the camera's
+  // (lagging) orientation.
+  orbitEuler.set(orbitPitch, orbitYaw, 0);
+  camOffset.copy(baseOffset).applyEuler(orbitEuler).applyQuaternion(camQuat);
+  camDesired.copy(ship.position).add(camOffset);
+  camera.position.copy(camDesired);
+
+  // Roll the view with the camera's orientation; look at the ship itself so
+  // it stays the rotation pivot.
+  up.copy(Y_AXIS).applyQuaternion(camQuat);
+  camera.up.copy(up);
+  camTarget.copy(ship.position);
   camera.lookAt(camTarget);
 }
 
-// --- Resize ---
-window.addEventListener('resize', () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
-  camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
-});
+// --- Resize / projection ---
+// Vertical lens shift: push the rendered image down so the ship sits in the
+// lower third, while the rotation pivot stays exactly on the ship.
+const SCREEN_SHIFT = 0.08; // fraction of screen height to push content down
+
+function updateProjection(): void {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  renderer.setSize(w, h);
+  camera.setViewOffset(w, h, 0, -Math.round(h * SCREEN_SHIFT), w, h);
+}
+
+window.addEventListener('resize', updateProjection);
+updateProjection();
 
 // --- Main loop ---
 const clock = new THREE.Clock();
 function animate(): void {
   const dt = Math.min(clock.getDelta(), 0.05); // clamp big frame gaps
   updateFlight(dt);
-  updateCamera();
+  updateCamera(dt);
+  starfield.update(ship.position);
   renderer.render(scene, camera);
   requestAnimationFrame(animate);
 }

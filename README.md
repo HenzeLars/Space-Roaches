@@ -19,7 +19,8 @@ npm run preview  # preview the production build locally
 
 - **W / S** – thrust forward / reverse
 - **A / D** – roll left / right
-- **↑ / ↓** – pitch nose up / down
+- **↓ / ↑** – pull back = nose up, push = nose down (plane-style)
+- **Hold left mouse + drag** – look around the ship (release to re-center)
 
 ## License
 
