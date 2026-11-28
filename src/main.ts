@@ -4,6 +4,7 @@ import { createShip } from './ship';
 import { createStarfield } from './starfield';
 import { createStarSystem } from './world';
 import { createStation } from './station';
+import { generateGalaxy, GALAXY_RADIUS } from './galaxy';
 
 // --- Renderer ---
 const app = document.querySelector<HTMLDivElement>('#app')!;
@@ -39,8 +40,17 @@ scene.add(ship);
 const starfield = createStarfield();
 scene.add(starfield.points);
 
+// --- Galaxy state (seeded, save/load) ---
+const SAVE_KEY = 'space-roaches-save';
+const GALAXY_COUNT = 64;
+let galaxySeed = (Math.random() * 1e9) | 0;
+let galaxy = generateGalaxy(GALAXY_COUNT, galaxySeed);
+let currentId = 0;
+let jumpTarget: number | null = null;
+
 // --- Star system + station ---
-scene.add(createStarSystem());
+let world = createStarSystem(galaxy[currentId]);
+scene.add(world);
 const station = createStation();
 station.position.set(0, 0, -100);
 scene.add(station);
@@ -62,9 +72,17 @@ const HULL_MAX = 100;
 const keys = new Set<string>();
 let cockpit = false;
 window.addEventListener('keydown', (e) => {
+  if (jumping) return;
   if (e.code === 'KeyC' && !e.repeat) {
     cockpit = !cockpit;
     document.body.classList.toggle('cockpit', cockpit);
+  }
+  if (e.code === 'KeyM' && !e.repeat) {
+    toggleMap();
+  }
+  if (mapOpen && e.code === 'Enter' && jumpTarget !== null) {
+    doJump(jumpTarget);
+    e.preventDefault();
   }
   if (docked) {
     if (e.code === 'ArrowDown') {
@@ -127,6 +145,7 @@ let docked = false;
 let undockGrace = false; // block re-docking until we leave the bay
 let hull = HULL_MAX;
 let menuIndex = 0;
+let mapOpen = false;
 const speedEl = document.querySelector<HTMLSpanElement>('#speed')!;
 const energyFill = document.querySelector<HTMLDivElement>('#energy-fill')!;
 const ckSpeed = document.querySelector<HTMLSpanElement>('#ck-speed')!;
@@ -134,6 +153,9 @@ const ckEnergy = document.querySelector<HTMLDivElement>('#ck-energy-fill')!;
 const statusEl = document.querySelector<HTMLDivElement>('#status')!;
 const hullFill = document.querySelector<HTMLDivElement>('#hull-fill')!;
 const ckHull = document.querySelector<HTMLDivElement>('#ck-hull-fill')!;
+const jumpFill = document.querySelector<HTMLDivElement>('#jump-fill')!;
+const ckJump = document.querySelector<HTMLDivElement>('#ck-jump-fill')!;
+const mapJump = document.querySelector<HTMLDivElement>('#map-jump-fill')!;
 
 // --- Station menu interaction ---
 const menuItems = Array.from(document.querySelectorAll<HTMLLIElement>('.menu-list li'));
@@ -159,6 +181,249 @@ menuItems.forEach((li, idx) => {
     activateMenu();
   });
 });
+
+// --- Galaxy map + hyperspace + save/load ---
+const mapCanvas = document.querySelector<HTMLCanvasElement>('#map-canvas')!;
+const mapCtx = mapCanvas.getContext('2d')!;
+const mapInfo = document.querySelector<HTMLDivElement>('#map-info')!;
+const mapRecharge = document.querySelector<HTMLSpanElement>('#map-recharge')!;
+
+function rebuildWorld(): void {
+  scene.remove(world);
+  world = createStarSystem(galaxy[currentId]);
+  scene.add(world);
+}
+
+function resizeMap(): void {
+  const dpr = Math.min(window.devicePixelRatio, 2);
+  const w = mapCanvas.clientWidth || 1;
+  const h = mapCanvas.clientHeight || 1;
+  mapCanvas.width = Math.floor(w * dpr);
+  mapCanvas.height = Math.floor(h * dpr);
+  mapCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+
+function mapScale(): { cx: number; cy: number; s: number } {
+  const w = mapCanvas.clientWidth || 1;
+  const h = mapCanvas.clientHeight || 1;
+  return { cx: w / 2, cy: h / 2, s: Math.min(w, h) / (GALAXY_RADIUS * 2 + 12) };
+}
+
+function drawMap(): void {
+  const w = mapCanvas.clientWidth || 1;
+  const h = mapCanvas.clientHeight || 1;
+  mapCtx.clearRect(0, 0, w, h);
+  mapCtx.fillStyle = '#05060a';
+  mapCtx.fillRect(0, 0, w, h);
+
+  const { cx, cy, s } = mapScale();
+  mapCtx.strokeStyle = 'rgba(80,120,200,0.15)';
+  mapCtx.beginPath();
+  mapCtx.arc(cx, cy, GALAXY_RADIUS * s, 0, Math.PI * 2);
+  mapCtx.stroke();
+
+  for (const sys of galaxy) {
+    const px = cx + sys.x * s;
+    const py = cy + sys.y * s;
+    const isCurrent = sys.id === currentId;
+    const isTarget = sys.id === jumpTarget;
+    mapCtx.beginPath();
+    mapCtx.arc(px, py, isCurrent ? 5 : 3, 0, Math.PI * 2);
+    mapCtx.fillStyle = isCurrent ? '#5cffb0' : isTarget ? '#ffd27f' : '#3fa9ff';
+    mapCtx.fill();
+    if (isCurrent || isTarget) {
+      mapCtx.strokeStyle = '#ffffff';
+      mapCtx.lineWidth = 1.5;
+      mapCtx.stroke();
+    }
+  }
+}
+
+function updateMapInfo(): void {
+  if (jumpTarget === null) {
+    mapInfo.textContent = 'Select a system';
+    return;
+  }
+  const sys = galaxy[jumpTarget];
+  mapInfo.textContent =
+    `${sys.name}  ·  ${sys.economy}  ·  ${sys.government}\n` +
+    `Tech ${sys.techLevel}  ·  Danger ${sys.danger}\n` +
+    `${sys.description}\n\n[Enter] Jump here`;
+}
+
+function toggleMap(): void {
+  mapOpen = !mapOpen;
+  document.body.classList.toggle('map', mapOpen);
+  if (mapOpen) {
+    resizeMap();
+    updateMapInfo();
+    drawMap();
+  }
+}
+
+// --- Hyperspace jump animation + cooldown ---
+const JUMP_COOLDOWN = 300; // seconds (5 min) between jumps
+let jumpCd = 0;
+let jumping = false;
+let jumpPhase = 0; // 0 align, 1 open, 2 fly, 3 done
+let jumpT = 0;
+let jumpTargetId = 0;
+const jumpDir = new THREE.Vector3();
+const jumpQuat = new THREE.Quaternion();
+const jumpRel = new THREE.Vector3();
+const JUMP_FROM = new THREE.Vector3(0, 0, -1);
+const JUMP_FACE = new THREE.Vector3(0, 0, 1);
+
+function createPortal(): THREE.Group {
+  const g = new THREE.Group();
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(10, 1, 8, 32),
+    new THREE.MeshBasicMaterial({ color: 0x66e0ff }),
+  );
+  const disc = new THREE.Mesh(
+    new THREE.CircleGeometry(9.5, 32),
+    new THREE.MeshBasicMaterial({
+      color: 0x3a66ff,
+      transparent: true,
+      opacity: 0.6,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  g.add(ring, disc);
+  g.visible = false;
+  return g;
+}
+const portal = createPortal();
+scene.add(portal);
+
+function fmtTime(s: number): string {
+  const m = Math.floor(s / 60);
+  const ss = Math.floor(s % 60);
+  return `${m}:${ss.toString().padStart(2, '0')}`;
+}
+
+function updateJump(dt: number): void {
+  jumpT += dt;
+  if (jumpPhase === 0) {
+    // Turn to face the portal.
+    jumpQuat.setFromUnitVectors(JUMP_FROM, jumpDir);
+    ship.quaternion.slerp(jumpQuat, 1 - Math.exp(-6 * dt));
+    if (jumpT > 1.0) {
+      jumpPhase = 1;
+      jumpT = 0;
+    }
+  } else if (jumpPhase === 1) {
+    // Portal opens.
+    const k = Math.min(1, jumpT / 0.7);
+    portal.scale.setScalar(k);
+    if (k >= 1) {
+      jumpPhase = 2;
+      jumpT = 0;
+    }
+  } else if (jumpPhase === 2) {
+    // Fly through.
+    const speed = 40 + jumpT * 140;
+    ship.position.addScaledVector(jumpDir, speed * dt);
+    jumpRel.copy(ship.position).sub(portal.position);
+    if (jumpRel.dot(jumpDir) > 0) {
+      currentId = jumpTargetId;
+      rebuildWorld();
+      save();
+      jumpPhase = 3;
+      jumpT = 0;
+    }
+  } else {
+    // Portal closes, control returns.
+    portal.scale.setScalar(Math.max(0.001, 1 - jumpT / 0.5));
+    if (jumpT > 0.6) {
+      jumping = false;
+      portal.visible = false;
+      jumpCd = JUMP_COOLDOWN;
+      velocity.set(0, 0, 0);
+    }
+  }
+}
+
+function doJump(id: number): void {
+  if (jumping) return;
+  if (jumpCd > 0) {
+    mapInfo.textContent = `Jump drive recharging: ${fmtTime(jumpCd)}`;
+    drawMap();
+    return;
+  }
+  if (id === currentId) {
+    mapInfo.textContent = 'Already in this system';
+    drawMap();
+    return;
+  }
+  jumpTargetId = id;
+  jumping = true;
+  jumpPhase = 0;
+  jumpT = 0;
+
+  // Turn away from the station (toward open space) and open a portal ahead.
+  jumpDir.copy(ship.position).sub(station.position);
+  if (jumpDir.lengthSq() < 1) jumpDir.set(0, 0, -1);
+  jumpDir.normalize();
+  portal.position.copy(ship.position).addScaledVector(jumpDir, 80);
+  portal.quaternion.setFromUnitVectors(JUMP_FACE, jumpDir);
+  portal.scale.setScalar(0.001);
+  portal.visible = true;
+
+  jumpTarget = null;
+  mapOpen = false;
+  document.body.classList.remove('map');
+}
+
+mapCanvas.addEventListener('click', (e) => {
+  const rect = mapCanvas.getBoundingClientRect();
+  const mx = e.clientX - rect.left;
+  const my = e.clientY - rect.top;
+  const { cx, cy, s } = mapScale();
+  let best = -1;
+  let bestD = 14;
+  for (const sys of galaxy) {
+    const d = Math.hypot(cx + sys.x * s - mx, cy + sys.y * s - my);
+    if (d < bestD) {
+      bestD = d;
+      best = sys.id;
+    }
+  }
+  if (best >= 0) {
+    jumpTarget = best;
+    updateMapInfo();
+    drawMap();
+  }
+});
+
+function save(): void {
+  try {
+    localStorage.setItem(SAVE_KEY, JSON.stringify({ seed: galaxySeed, currentId, hull }));
+  } catch {
+    /* ignore quota/private-mode errors */
+  }
+}
+
+function load(): void {
+  try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    if (!raw) return;
+    const data = JSON.parse(raw) as { seed?: number; currentId?: number; hull?: number };
+    if (typeof data.seed === 'number') {
+      galaxySeed = data.seed;
+      galaxy = generateGalaxy(GALAXY_COUNT, galaxySeed);
+    }
+    if (typeof data.currentId === 'number') currentId = data.currentId;
+    if (typeof data.hull === 'number') hull = data.hull;
+    rebuildWorld();
+  } catch {
+    /* corrupt save -> ignore */
+  }
+}
+
+load();
 const X_AXIS = new THREE.Vector3(1, 0, 0);
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
@@ -174,7 +439,7 @@ const orbitEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 const tmpV = new THREE.Vector3();
 
 function updateFlight(dt: number): void {
-  if (docked) {
+  if (docked || mapOpen) {
     velocity.set(0, 0, 0);
     return;
   }
@@ -291,6 +556,10 @@ function updateProjection(): void {
   const h = window.innerHeight;
   renderer.setSize(w, h);
   camera.setViewOffset(w, h, 0, -Math.round(h * SCREEN_SHIFT), w, h);
+  if (mapOpen) {
+    resizeMap();
+    drawMap();
+  }
 }
 
 window.addEventListener('resize', updateProjection);
@@ -300,7 +569,9 @@ updateProjection();
 const clock = new THREE.Clock();
 function animate(): void {
   const dt = Math.min(clock.getDelta(), 0.05); // clamp big frame gaps
-  updateFlight(dt);
+  if (jumpCd > 0) jumpCd = Math.max(0, jumpCd - dt);
+  if (jumping) updateJump(dt);
+  else updateFlight(dt);
   updateCamera(dt);
   starfield.update(ship.position);
 
@@ -320,14 +591,19 @@ function animate(): void {
   const speed = Math.round(velocity.length());
   const energyPct = `${(energy / ENERGY_MAX) * 100}%`;
   const hullPct = `${(hull / HULL_MAX) * 100}%`;
+  const jumpPct = `${(jumpCd > 0 ? 1 - jumpCd / JUMP_COOLDOWN : 1) * 100}%`;
   speedEl.textContent = String(speed);
   energyFill.style.width = energyPct;
   ckSpeed.textContent = String(speed);
   ckEnergy.style.width = energyPct;
   hullFill.style.width = hullPct;
   ckHull.style.width = hullPct;
+  jumpFill.style.width = jumpPct;
+  ckJump.style.width = jumpPct;
+  mapJump.style.width = jumpPct;
 
-  // Station: spin (hold still while you're inside the bay), proximity + collision.
+  // Station: spin far away, hold still when close (docking assist) or inside.
+  const dist = ship.position.distanceTo(station.position);
   tmpV.copy(ship.position);
   station.worldToLocal(tmpV);
   const inBay =
@@ -338,7 +614,6 @@ function animate(): void {
 
   if (!docked && !inBay) station.rotation.z += STATION_ROT * dt;
   station.updateMatrixWorld();
-  const dist = ship.position.distanceTo(station.position);
 
   // Recompute local coords after the (possible) rotation.
   tmpV.copy(ship.position);
@@ -348,7 +623,7 @@ function animate(): void {
 
   // Dock once you're ~30% into the tunnel — any orientation.
   const dockZ = BAY_Z_FRONT - DOCK_DEPTH_FRAC * (BAY_Z_FRONT - BAY_Z_BACK);
-  if (!docked && !undockGrace && inBay && tmpV.z < dockZ) {
+  if (!jumping && !docked && !undockGrace && inBay && tmpV.z < dockZ) {
     docked = true;
     velocity.set(0, 0, 0);
     setMenuIndex(0);
@@ -357,7 +632,7 @@ function animate(): void {
   // Re-arm docking once we've left the bay.
   if (undockGrace && !inBay) undockGrace = false;
 
-  if (!docked && !inBay && inBody) {
+  if (!jumping && !docked && !inBay && inBody) {
     // Push radially outward (in local space) to just outside the hull.
     const r = Math.max(radial, 0.0001);
     const s = (BODY_R + 2) / r;
@@ -377,6 +652,10 @@ function animate(): void {
       : dist < STATION_NEAR
         ? 'STATION NEAR'
         : '';
+
+  if (mapOpen) {
+    mapRecharge.textContent = jumpCd > 0 ? `RECHARGE ${fmtTime(jumpCd)}` : 'JUMP READY';
+  }
 
   renderer.render(scene, camera);
   requestAnimationFrame(animate);

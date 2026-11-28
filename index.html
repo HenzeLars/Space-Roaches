@@ -20,6 +20,10 @@
         <span class="hud-label">HULL</span>
         <div class="hud-bar"><div id="hull-fill" class="hud-bar-fill bar-hull"></div></div>
       </div>
+      <div class="hud-row">
+        <span class="hud-label">JUMP</span>
+        <div class="hud-bar"><div id="jump-fill" class="hud-bar-fill bar-jump"></div></div>
+      </div>
     </div>
     <div id="cockpit">
       <svg class="ck-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true">
@@ -38,10 +42,28 @@
           <span class="ck-label">HULL</span>
           <div class="ck-bar"><div id="ck-hull-fill" class="ck-bar-fill bar-hull"></div></div>
         </div>
+        <div class="ck-gauge ck-gauge-wide">
+          <span class="ck-label">JUMP</span>
+          <div class="ck-bar"><div id="ck-jump-fill" class="ck-bar-fill bar-jump"></div></div>
+        </div>
         <div class="ck-dial"></div>
       </div>
     </div>
     <div id="status" class="status"></div>
+    <div id="map">
+      <div class="map-panel">
+        <div class="map-header">
+          <span>GALAXY MAP</span>
+          <span class="map-jump">
+            <span id="map-recharge" class="map-recharge">JUMP READY</span>
+            <span class="map-jump-bar"><div id="map-jump-fill" class="map-jump-fill"></div></span>
+          </span>
+          <span class="map-hint">Click a system · Enter to jump · M to close</span>
+        </div>
+        <canvas id="map-canvas"></canvas>
+        <div class="map-info" id="map-info">Select a system</div>
+      </div>
+    </div>
     <div id="menu">
       <div class="menu-panel">
         <h1 class="menu-title">STATION</h1>
