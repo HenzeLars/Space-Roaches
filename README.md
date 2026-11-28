@@ -18,8 +18,10 @@ npm run preview  # preview the production build locally
 ## Controls (early build)
 
 - **W / S** – thrust forward / reverse
-- **A / D** – roll left / right
+- **← / →** or **A / D** – roll left / right
 - **↓ / ↑** – pull back = nose up, push = nose down (plane-style)
+- **Shift** – afterburner (spools up, drains energy, recharges when released)
+- **C** – toggle cockpit / chase view
 - **Hold left mouse + drag** – look around the ship (release to re-center)
 
 ## License

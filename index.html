@@ -7,6 +7,33 @@
   </head>
   <body>
     <div id="app"></div>
+    <div id="hud">
+      <div class="hud-row">
+        <span class="hud-label">SPD</span>
+        <span id="speed" class="hud-value">0</span>
+      </div>
+      <div class="hud-row">
+        <span class="hud-label">NRG</span>
+        <div class="hud-bar"><div id="energy-fill" class="hud-bar-fill"></div></div>
+      </div>
+    </div>
+    <div id="cockpit">
+      <svg class="ck-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true">
+        <path class="ck-body" d="M0 0 H1000 V24 H0 Z M0 24 L36 24 L80 510 L0 510 Z M1000 24 L964 24 L920 510 L1000 510 Z M250 24 L262 24 L214 510 L202 510 Z M400 24 L412 24 L382 510 L370 510 Z M588 24 L600 24 L630 510 L618 510 Z M738 24 L750 24 L798 510 L786 510 Z" />
+      </svg>
+      <div class="ck-dash">
+        <div class="ck-gauge">
+          <span class="ck-label">SPD</span>
+          <span id="ck-speed" class="ck-readout">0</span>
+        </div>
+        <div class="ck-gauge ck-gauge-wide">
+          <span class="ck-label">NRG</span>
+          <div class="ck-bar"><div id="ck-energy-fill" class="ck-bar-fill"></div></div>
+        </div>
+        <div class="ck-dial"></div>
+        <div class="ck-dial"></div>
+      </div>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
