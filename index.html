@@ -16,6 +16,10 @@
         <span class="hud-label">NRG</span>
         <div class="hud-bar"><div id="energy-fill" class="hud-bar-fill"></div></div>
       </div>
+      <div class="hud-row">
+        <span class="hud-label">HULL</span>
+        <div class="hud-bar"><div id="hull-fill" class="hud-bar-fill bar-hull"></div></div>
+      </div>
     </div>
     <div id="cockpit">
       <svg class="ck-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true">
@@ -30,8 +34,25 @@
           <span class="ck-label">NRG</span>
           <div class="ck-bar"><div id="ck-energy-fill" class="ck-bar-fill"></div></div>
         </div>
+        <div class="ck-gauge ck-gauge-wide">
+          <span class="ck-label">HULL</span>
+          <div class="ck-bar"><div id="ck-hull-fill" class="ck-bar-fill bar-hull"></div></div>
+        </div>
         <div class="ck-dial"></div>
-        <div class="ck-dial"></div>
+      </div>
+    </div>
+    <div id="status" class="status"></div>
+    <div id="menu">
+      <div class="menu-panel">
+        <h1 class="menu-title">STATION</h1>
+        <p class="menu-sub">Docking complete</p>
+        <ul class="menu-list">
+          <li class="menu-active">▶ Launch</li>
+          <li>Market <span>— Phase 5</span></li>
+          <li>Shipyard <span>— Phase 7</span></li>
+          <li>Contracts <span>— Phase 8</span></li>
+        </ul>
+        <p class="menu-hint">↑/↓ select · Enter to confirm</p>
       </div>
     </div>
     <script type="module" src="/src/main.ts"></script>

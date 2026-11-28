@@ -72,6 +72,25 @@ canvas {
   transition: width 0.08s linear;
 }
 
+.bar-hull {
+  background: linear-gradient(90deg, #3fff9e, #9bff5c);
+}
+
+.status {
+  position: fixed;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 15;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 14px;
+  letter-spacing: 0.12em;
+  color: #ffd27f;
+  text-shadow: 0 0 6px rgba(255, 180, 80, 0.7);
+  pointer-events: none;
+  user-select: none;
+}
+
 /* --- Cockpit overlay (shown in cockpit view) --- */
 #cockpit {
   position: fixed;
@@ -164,4 +183,85 @@ body.cockpit #hud {
   border-radius: 50%;
   border: 2px solid #2a2f3a;
   background: radial-gradient(circle at 50% 35%, #223, #0a0c10);
+}
+
+/* --- Station menu (shown when docked) --- */
+#menu {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: rgba(3, 6, 12, 0.7);
+  backdrop-filter: blur(2px);
+}
+
+body.docked #menu {
+  display: flex;
+}
+
+body.docked #hud {
+  display: none;
+}
+
+.menu-panel {
+  width: min(420px, 90vw);
+  padding: 28px 32px;
+  background: linear-gradient(#12161f, #0a0d13);
+  border: 1px solid #2a3550;
+  box-shadow: 0 0 40px rgba(60, 130, 255, 0.25);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #cfe3ff;
+}
+
+.menu-title {
+  font-size: 22px;
+  letter-spacing: 0.3em;
+  text-align: center;
+  color: #9fe0ff;
+  text-shadow: 0 0 10px rgba(80, 180, 255, 0.7);
+}
+
+.menu-sub {
+  margin-top: 6px;
+  text-align: center;
+  font-size: 12px;
+  letter-spacing: 0.15em;
+  opacity: 0.6;
+}
+
+.menu-list {
+  margin: 22px 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.menu-list li {
+  padding: 10px 14px;
+  border: 1px solid transparent;
+  font-size: 15px;
+  letter-spacing: 0.06em;
+}
+
+.menu-list li span {
+  opacity: 0.5;
+  font-size: 12px;
+}
+
+.menu-list .menu-active {
+  border-color: #3fa9ff;
+  background: rgba(63, 169, 255, 0.12);
+  color: #eaf4ff;
+}
+
+.menu-hint {
+  margin-top: 8px;
+  text-align: center;
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  opacity: 0.7;
 }

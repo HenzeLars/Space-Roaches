@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import './style.css';
 import { createShip } from './ship';
 import { createStarfield } from './starfield';
+import { createStarSystem } from './world';
+import { createStation } from './station';
 
 // --- Renderer ---
 const app = document.querySelector<HTMLDivElement>('#app')!;
@@ -37,6 +39,25 @@ scene.add(ship);
 const starfield = createStarfield();
 scene.add(starfield.points);
 
+// --- Star system + station ---
+scene.add(createStarSystem());
+const station = createStation();
+station.position.set(0, 0, -100);
+scene.add(station);
+
+const STATION_ROT = 0.3; // rad/s around the bay axis (Z)
+const STATION_NEAR = 120; // proximity radius
+const BODY_R = 60; // body radius (collision)
+const BODY_HALF_DEPTH = 30; // body half-depth (collision)
+// Bay corridor (must match station.ts): inner 12 x 6, tunnel z -25..30 local.
+const BAY_W = 12;
+const BAY_H = 6;
+const BAY_Z_BACK = -25;
+const BAY_Z_FRONT = 30;
+const DOCK_DEPTH_FRAC = 0.3; // dock once this fraction (~30%) into the tunnel
+const DOCK_DAMAGE = 25; // hull lost on a hard impact
+const HULL_MAX = 100;
+
 // --- Input ---
 const keys = new Set<string>();
 let cockpit = false;
@@ -44,6 +65,18 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyC' && !e.repeat) {
     cockpit = !cockpit;
     document.body.classList.toggle('cockpit', cockpit);
+  }
+  if (docked) {
+    if (e.code === 'ArrowDown') {
+      setMenuIndex(menuIndex + 1);
+      e.preventDefault();
+    } else if (e.code === 'ArrowUp') {
+      setMenuIndex(menuIndex - 1);
+      e.preventDefault();
+    } else if (e.code === 'Enter' || e.code === 'Space') {
+      activateMenu();
+      e.preventDefault();
+    }
   }
   keys.add(e.code);
 });
@@ -90,10 +123,42 @@ let pitchInput = 0;
 let rollRate = 0; // current roll angular velocity (rad/s)
 let pitchRate = 0; // current pitch angular velocity (rad/s)
 let boostLevel = 0; // afterburner spool 0..1
+let docked = false;
+let undockGrace = false; // block re-docking until we leave the bay
+let hull = HULL_MAX;
+let menuIndex = 0;
 const speedEl = document.querySelector<HTMLSpanElement>('#speed')!;
 const energyFill = document.querySelector<HTMLDivElement>('#energy-fill')!;
 const ckSpeed = document.querySelector<HTMLSpanElement>('#ck-speed')!;
 const ckEnergy = document.querySelector<HTMLDivElement>('#ck-energy-fill')!;
+const statusEl = document.querySelector<HTMLDivElement>('#status')!;
+const hullFill = document.querySelector<HTMLDivElement>('#hull-fill')!;
+const ckHull = document.querySelector<HTMLDivElement>('#ck-hull-fill')!;
+
+// --- Station menu interaction ---
+const menuItems = Array.from(document.querySelectorAll<HTMLLIElement>('.menu-list li'));
+function setMenuIndex(i: number): void {
+  menuIndex = (i + menuItems.length) % menuItems.length;
+  menuItems.forEach((li, idx) => li.classList.toggle('menu-active', idx === menuIndex));
+}
+function launch(): void {
+  docked = false;
+  undockGrace = true;
+  document.body.classList.remove('docked');
+  // Gentle push back out along the bay axis (station local +Z).
+  tmpV.set(0, 0, 1).applyQuaternion(station.quaternion);
+  velocity.addScaledVector(tmpV, 15);
+}
+function activateMenu(): void {
+  if (menuIndex === 0) launch(); // "Launch"; other items are placeholders for now
+}
+menuItems.forEach((li, idx) => {
+  li.addEventListener('mouseenter', () => setMenuIndex(idx));
+  li.addEventListener('click', () => {
+    setMenuIndex(idx);
+    activateMenu();
+  });
+});
 const X_AXIS = new THREE.Vector3(1, 0, 0);
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
@@ -106,8 +171,14 @@ const camOffset = new THREE.Vector3();
 const camQuat = ship.quaternion.clone(); // camera's own (lagging) orientation
 const baseOffset = new THREE.Vector3(0, 4, 12); // behind (+Z) and above the ship
 const orbitEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+const tmpV = new THREE.Vector3();
 
 function updateFlight(dt: number): void {
+  if (docked) {
+    velocity.set(0, 0, 0);
+    return;
+  }
+
   // Roll (A/D or Left/Right) with a rubbery spin-up/down.
   let roll = 0;
   if (keys.has('KeyA') || keys.has('ArrowLeft')) roll += 1;
@@ -248,10 +319,64 @@ function animate(): void {
 
   const speed = Math.round(velocity.length());
   const energyPct = `${(energy / ENERGY_MAX) * 100}%`;
+  const hullPct = `${(hull / HULL_MAX) * 100}%`;
   speedEl.textContent = String(speed);
   energyFill.style.width = energyPct;
   ckSpeed.textContent = String(speed);
   ckEnergy.style.width = energyPct;
+  hullFill.style.width = hullPct;
+  ckHull.style.width = hullPct;
+
+  // Station: spin (hold still while you're inside the bay), proximity + collision.
+  tmpV.copy(ship.position);
+  station.worldToLocal(tmpV);
+  const inBay =
+    Math.abs(tmpV.x) < BAY_W / 2 &&
+    Math.abs(tmpV.y) < BAY_H / 2 &&
+    tmpV.z > BAY_Z_BACK &&
+    tmpV.z < BAY_Z_FRONT;
+
+  if (!docked && !inBay) station.rotation.z += STATION_ROT * dt;
+  station.updateMatrixWorld();
+  const dist = ship.position.distanceTo(station.position);
+
+  // Recompute local coords after the (possible) rotation.
+  tmpV.copy(ship.position);
+  station.worldToLocal(tmpV);
+  const radial = Math.hypot(tmpV.x, tmpV.y);
+  const inBody = radial < BODY_R && Math.abs(tmpV.z) < BODY_HALF_DEPTH;
+
+  // Dock once you're ~30% into the tunnel — any orientation.
+  const dockZ = BAY_Z_FRONT - DOCK_DEPTH_FRAC * (BAY_Z_FRONT - BAY_Z_BACK);
+  if (!docked && !undockGrace && inBay && tmpV.z < dockZ) {
+    docked = true;
+    velocity.set(0, 0, 0);
+    setMenuIndex(0);
+    document.body.classList.add('docked');
+  }
+  // Re-arm docking once we've left the bay.
+  if (undockGrace && !inBay) undockGrace = false;
+
+  if (!docked && !inBay && inBody) {
+    // Push radially outward (in local space) to just outside the hull.
+    const r = Math.max(radial, 0.0001);
+    const s = (BODY_R + 2) / r;
+    tmpV.x *= s;
+    tmpV.y *= s;
+    ship.position.copy(tmpV.applyMatrix4(station.matrixWorld));
+    // Hard impact -> bounce + hull damage.
+    const impact = velocity.length();
+    velocity.multiplyScalar(-0.3);
+    if (impact > 12) hull = Math.max(0, hull - DOCK_DAMAGE);
+  }
+
+  statusEl.textContent = docked
+    ? 'DOCKED'
+    : inBay
+      ? 'DOCKING…'
+      : dist < STATION_NEAR
+        ? 'STATION NEAR'
+        : '';
 
   renderer.render(scene, camera);
   requestAnimationFrame(animate);
