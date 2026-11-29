@@ -79,6 +79,10 @@ window.addEventListener('keydown', (e) => {
     if (e.code === 'Escape') closeMarket();
     return;
   }
+  if (outfitOpen) {
+    if (e.code === 'Escape') closeOutfit();
+    return;
+  }
   if (e.code === 'KeyC' && !e.repeat) {
     cockpit = !cockpit;
     document.body.classList.toggle('cockpit', cockpit);
@@ -154,7 +158,7 @@ let menuIndex = 0;
 let mapOpen = false;
 let credits = 1000;
 let fuel = FUEL_MAX;
-const cargoCapacity = 20;
+let cargoCapacity = 20;
 const cargo: Record<string, number> = {};
 let marketOpen = false;
 let market: MarketListing[] = [];
@@ -210,6 +214,72 @@ function updateMenuLabels(): void {
   const missing = HULL_MAX - hull;
   el.textContent =
     missing <= 0 ? 'Repair Hull — hull full' : `Repair Hull — ${missing * 2} cr (you: ${credits} cr)`;
+}
+
+// --- Outfitting (ship upgrades) ---
+let laserLevel = 1;
+let shieldLevel = 1;
+let cargoLevel = 1;
+let outfitOpen = false;
+
+function openOutfit(): void {
+  outfitOpen = true;
+  document.body.classList.add('outfit');
+  renderOutfit();
+}
+function closeOutfit(): void {
+  outfitOpen = false;
+  document.body.classList.remove('outfit');
+}
+function buyUpgrade(id: string): void {
+  if (id === 'laser') {
+    const cost = 200 * laserLevel;
+    if (credits < cost) return showToast(`Need ${cost} cr`);
+    credits -= cost;
+    laserLevel++;
+    laserDmg = BOLT_DMG + (laserLevel - 1) * 6;
+    showToast(`Lasers upgraded to Mk ${laserLevel}`);
+  } else if (id === 'shield') {
+    const cost = 150 * shieldLevel;
+    if (credits < cost) return showToast(`Need ${cost} cr`);
+    credits -= cost;
+    shieldLevel++;
+    shieldMax = 100 + (shieldLevel - 1) * 50;
+    shields = shieldMax;
+    showToast(`Shields upgraded to Mk ${shieldLevel}`);
+  } else if (id === 'cargo') {
+    const cost = 100 * cargoLevel;
+    if (credits < cost) return showToast(`Need ${cost} cr`);
+    credits -= cost;
+    cargoLevel++;
+    cargoCapacity = 20 + (cargoLevel - 1) * 10;
+    showToast(`Cargo bay upgraded to Mk ${cargoLevel}`);
+  }
+  renderOutfit();
+  save();
+  updateMenuLabels();
+}
+function renderOutfit(): void {
+  const rows = document.querySelector<HTMLDivElement>('#outfit-rows')!;
+  const items = [
+    { id: 'laser', name: 'Lasers', level: laserLevel, cost: 200 * laserLevel, desc: `Damage ${laserDmg}` },
+    { id: 'shield', name: 'Shields', level: shieldLevel, cost: 150 * shieldLevel, desc: `Max ${shieldMax}` },
+    { id: 'cargo', name: 'Cargo Bay', level: cargoLevel, cost: 100 * cargoLevel, desc: `Capacity ${cargoCapacity}` },
+  ];
+  rows.innerHTML = '';
+  for (const it of items) {
+    const div = document.createElement('div');
+    div.className = 'outfit-row';
+    div.innerHTML =
+      `<div class="outfit-name">${it.name} <span>Mk ${it.level}</span><br><small>${it.desc}</small></div>` +
+      `<div class="outfit-buy"><button data-up="${it.id}">Upgrade — ${it.cost} cr</button></div>`;
+    rows.appendChild(div);
+  }
+  rows.querySelectorAll<HTMLButtonElement>('button[data-up]').forEach((b) => {
+    b.onclick = () => buyUpgrade(b.dataset.up!);
+  });
+  const st = document.querySelector<HTMLDivElement>('#outfit-status')!;
+  st.textContent = `${credits} cr`;
 }
 
 function resizeMarkers(): void {
@@ -276,7 +346,7 @@ function drawMarkers(): void {
   };
 
   for (const n of npcs) {
-    const color = n.role === 'pirate' ? '#ff5555' : n.role === 'police' ? '#5599ff' : '#55dd88';
+    const color = n.role === 'pirate' ? '#ff5555' : n.role === 'police' ? '#5599ff' : '#ffcc44';
     draw(n.group.position, color, 4);
   }
   for (const p of pods) {
@@ -304,6 +374,7 @@ function activateMenu(): void {
   if (menuIndex === 0) launch();
   else if (menuIndex === 1) openMarket();
   else if (menuIndex === 2) repairHull();
+  else if (menuIndex === 3) openOutfit();
 }
 menuItems.forEach((li, idx) => {
   li.addEventListener('mouseenter', () => setMenuIndex(idx));
@@ -559,7 +630,20 @@ function save(): void {
   try {
     localStorage.setItem(
       SAVE_KEY,
-      JSON.stringify({ seed: galaxySeed, currentId, hull, credits, cargo, fuel, shields, combatRating, bounty }),
+      JSON.stringify({
+        seed: galaxySeed,
+        currentId,
+        hull,
+        credits,
+        cargo,
+        fuel,
+        shields,
+        combatRating,
+        bounty,
+        laserLevel,
+        shieldLevel,
+        cargoLevel,
+      }),
     );
   } catch {
     /* ignore quota/private-mode errors */
@@ -580,6 +664,9 @@ function load(): void {
       shields?: number;
       combatRating?: number;
       bounty?: number;
+      laserLevel?: number;
+      shieldLevel?: number;
+      cargoLevel?: number;
     };
     if (typeof data.seed === 'number') {
       galaxySeed = data.seed;
@@ -592,15 +679,18 @@ function load(): void {
     if (typeof data.shields === 'number') shields = data.shields;
     if (typeof data.combatRating === 'number') combatRating = data.combatRating;
     if (typeof data.bounty === 'number') bounty = data.bounty;
+    if (typeof data.laserLevel === 'number') laserLevel = data.laserLevel;
+    if (typeof data.shieldLevel === 'number') shieldLevel = data.shieldLevel;
+    if (typeof data.cargoLevel === 'number') cargoLevel = data.cargoLevel;
+    laserDmg = BOLT_DMG + (laserLevel - 1) * 6;
+    shieldMax = 100 + (shieldLevel - 1) * 50;
+    cargoCapacity = 20 + (cargoLevel - 1) * 10;
     if (data.cargo) Object.assign(cargo, data.cargo);
     rebuildWorld();
   } catch {
     /* corrupt save -> ignore */
   }
 }
-
-load();
-window.addEventListener('beforeunload', save);
 
 // --- Trading / market ---
 function cargoUsed(): number {
@@ -705,8 +795,8 @@ function renderMarket(): void {
 }
 
 // --- Combat ---
-const SHIELD_MAX = 100;
-let shields = SHIELD_MAX;
+let shieldMax = 100;
+let shields = shieldMax;
 let sinceHit = 99; // seconds since last hit (shields regen after a delay)
 let combatRating = 0;
 let bounty = 0;
@@ -740,9 +830,10 @@ const bolts: Bolt[] = [];
 const NPC_SPEED = 30;
 const BOLT_SPEED = 200;
 const BOLT_DMG = 12;
+let laserDmg = BOLT_DMG;
 
 function makeNpc(role: Role, pos: THREE.Vector3): Npc {
-  const color = role === 'pirate' ? 0xff5555 : role === 'police' ? 0x5599ff : 0x55dd88;
+  const color = role === 'pirate' ? 0xff5555 : role === 'police' ? 0x5599ff : 0xffcc44;
   const group = new THREE.Group();
   const body = new THREE.Mesh(
     new THREE.ConeGeometry(1.2, 4, 6),
@@ -944,7 +1035,7 @@ function updateBolts(dt: number): void {
     if (!dead && b.fromPlayer) {
       for (let j = npcs.length - 1; j >= 0; j--) {
         if (b.mesh.position.distanceTo(npcs[j].group.position) < 4) {
-          hitNpc(j, BOLT_DMG);
+          hitNpc(j, laserDmg);
           dead = true;
           break;
         }
@@ -1081,7 +1172,7 @@ function respawn(): void {
   ship.position.set(station.position.x, station.position.y, station.position.z + 140);
   velocity.set(0, 0, 0);
   hull = HULL_MAX;
-  shields = SHIELD_MAX;
+  shields = shieldMax;
   energy = ENERGY_MAX;
   sinceHit = 99;
   document.body.classList.remove('dead');
@@ -1102,7 +1193,7 @@ const orbitEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 const tmpV = new THREE.Vector3();
 
 function updateFlight(dt: number): void {
-  if (docked || mapOpen || marketOpen || dead) {
+  if (docked || mapOpen || marketOpen || outfitOpen || dead) {
     velocity.set(0, 0, 0);
     return;
   }
@@ -1230,6 +1321,9 @@ window.addEventListener('resize', updateProjection);
 updateProjection();
 
 // --- Main loop ---
+load();
+spawnNpcs();
+window.addEventListener('beforeunload', save);
 const clock = new THREE.Clock();
 function animate(): void {
   const dt = Math.min(clock.getDelta(), 0.05); // clamp big frame gaps
@@ -1242,13 +1336,13 @@ function animate(): void {
 
   // Combat.
   fireCd -= dt;
-  if (keys.has('Space') && !docked && !mapOpen && !marketOpen && !jumping && !dead) firePlayer();
+  if (keys.has('Space') && !docked && !mapOpen && !marketOpen && !outfitOpen && !jumping && !dead) firePlayer();
   updateNpcs(dt);
   updateBolts(dt);
   updatePods(dt);
   updateDebris(dt);
   sinceHit += dt;
-  if (sinceHit > 4 && shields < SHIELD_MAX) shields = Math.min(SHIELD_MAX, shields + 10 * dt);
+  if (sinceHit > 4 && shields < shieldMax) shields = Math.min(shieldMax, shields + 10 * dt);
 
   if (dead) {
     respawnT -= dt;
@@ -1299,7 +1393,7 @@ function animate(): void {
   const hullPct = `${(hull / HULL_MAX) * 100}%`;
   const jumpPct = `${(jumpCd / JUMP_COOLDOWN) * 100}%`; // drains as it cools
   const fuelPct = `${(fuel / FUEL_MAX) * 100}%`;
-  const shieldPct = `${(shields / SHIELD_MAX) * 100}%`;
+  const shieldPct = `${(shields / shieldMax) * 100}%`;
   speedEl.textContent = String(speed);
   creditsEl.textContent = String(credits);
   energyFill.style.width = energyPct;

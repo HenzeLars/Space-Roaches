@@ -339,6 +339,97 @@ body.market #market {
   border-top: 1px solid #1a2338;
 }
 
+/* --- Outfitting --- */
+#outfit {
+  position: fixed;
+  inset: 0;
+  z-index: 25;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: rgba(2, 4, 9, 0.8);
+  backdrop-filter: blur(2px);
+}
+
+body.outfit #outfit {
+  display: flex;
+}
+
+.outfit-panel {
+  width: min(560px, 95vw);
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  background: linear-gradient(#0b0f17, #070a10);
+  border: 1px solid #2a3550;
+  box-shadow: 0 0 50px rgba(60, 130, 255, 0.2);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #cfe3ff;
+}
+
+.outfit-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 16px;
+  border-bottom: 1px solid #1a2338;
+  letter-spacing: 0.2em;
+  color: #9fe0ff;
+}
+
+.outfit-status {
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  opacity: 0.85;
+}
+
+.outfit-rows {
+  display: flex;
+  flex-direction: column;
+}
+
+.outfit-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 16px;
+  border-bottom: 1px solid #141b2a;
+}
+
+.outfit-name {
+  font-size: 14px;
+}
+
+.outfit-name span {
+  color: #9fe0ff;
+}
+
+.outfit-name small {
+  opacity: 0.6;
+  font-size: 12px;
+}
+
+.outfit-buy button {
+  background: #12233a;
+  color: #cfe3ff;
+  border: 1px solid #2a3550;
+  padding: 6px 12px;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 12px;
+}
+
+.outfit-buy button:hover {
+  border-color: #3fa9ff;
+}
+
+.outfit-hint {
+  padding: 10px 16px;
+  font-size: 12px;
+  opacity: 0.6;
+  border-top: 1px solid #1a2338;
+}
+
 /* --- Death overlay --- */
 #death {
   position: fixed;
